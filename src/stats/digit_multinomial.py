@@ -26,6 +26,18 @@ but they're not -- they're 10 draws from the same multinomial that must
 sum to 1, so a single joint test is the statistically honest way to
 control the false-positive rate here, and it reuses machinery that's
 already validated rather than inventing a new correction.
+
+Recency weighting (`half_life`): with BUFFER_SIZE~1000, one new tick moves
+an unweighted frequency estimate by only 1/n, so the Digit Differs pick
+(argmin over probs, see ensemble.py) barely reacts to a genuine recent hot
+run until it's had ~100+ ticks to accumulate. Passing a `half_life` (in
+ticks) makes each observation's contribution decay exponentially by its
+age -- age 0 (most recent tick) has weight 1, weight halves every
+`half_life` ticks further back -- so a real shift in the last 50-100 ticks
+can move the coldest-digit pick well before it would under equal
+weighting, while still using the full window's shape rather than
+truncating it outright. `half_life=None` (the default) reproduces the
+original equal-weight behavior exactly.
 """
 from __future__ import annotations
 
@@ -39,7 +51,7 @@ N_DIGITS = 10
 @dataclass
 class DigitMultinomialEstimate:
     n: int
-    counts: list[int]  # length 10, raw counts observed
+    counts: list[float]  # length 10, (recency-weighted, if half_life given) counts observed
     probs: list[float]  # length 10, empirical p_hat per digit
     residuals: list[float]  # length 10, standardized residual per digit: (o - e) / sqrt(e)
     chi2_stat: float
@@ -48,7 +60,35 @@ class DigitMultinomialEstimate:
     joint_significant: bool  # the Thread-A gate: True only if the WHOLE 10-cell test clears alpha
 
 
-def estimate(digits: list[int], alpha: float) -> DigitMultinomialEstimate | None:
+def _weighted_counts(digits: list[int], half_life: float | None) -> list[float]:
+    """Per-digit counts, each observation weighted by recency. Weight is 1
+    for the most recent tick (the end of `digits`) and halves every
+    `half_life` ticks further back. Rescaled so the weighted counts sum to
+    n, the same total as a plain count -- this keeps `expected = n/10` and
+    the chi-square test's degrees-of-freedom/asymptotics meaningful instead
+    of quietly shrinking the effective sample size every time half_life is
+    tightened.
+    """
+    n = len(digits)
+    counts = [0.0] * N_DIGITS
+    if not half_life or half_life <= 0:
+        for d in digits:
+            counts[d] += 1.0
+        return counts
+
+    decay = 0.5 ** (1.0 / half_life)
+    weight = 1.0
+    total_weight = 0.0
+    for d in reversed(digits):
+        counts[d] += weight
+        total_weight += weight
+        weight *= decay
+
+    scale = n / total_weight if total_weight else 1.0
+    return [c * scale for c in counts]
+
+
+def estimate(digits: list[int], alpha: float, half_life: float | None = None) -> DigitMultinomialEstimate | None:
     n = len(digits)
     if n < 100:
         # 10 cells means an average of n/10 per cell -- the same "don't
@@ -58,9 +98,7 @@ def estimate(digits: list[int], alpha: float) -> DigitMultinomialEstimate | None
         # mainly matters during cold start).
         return None
 
-    counts = [0] * N_DIGITS
-    for d in digits:
-        counts[d] += 1
+    counts = _weighted_counts(digits, half_life)
     expected = n / N_DIGITS
 
     chi2_stat, p_value = sp_stats.chisquare(counts, f_exp=[expected] * N_DIGITS)
