@@ -128,7 +128,13 @@ class Executor:
             )
 
         try:
-            buy_resp = await self.client.buy(proposal_id, price=ask_price * (1 + self.max_price_slippage_pct / 100))
+            # Deriv's buy endpoint rejects any price with more than 2 decimal
+            # places ("InvalidPrice"). Applying the slippage percentage to
+            # ask_price almost never lands on a clean cent value (e.g.
+            # 1.00 * 1.005 = 1.005), so the result must be rounded before
+            # being sent -- unrounded, every slippage-adjusted buy fails.
+            max_price = round(ask_price * (1 + self.max_price_slippage_pct / 100), 2)
+            buy_resp = await self.client.buy(proposal_id, price=max_price)
         except Exception as exc:  # noqa: BLE001
             logger.warning("%s %s: buy failed: %s", result.symbol, contract_type, exc)
             return TradeAttempt(
