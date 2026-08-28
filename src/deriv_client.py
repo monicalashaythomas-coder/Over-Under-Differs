@@ -30,6 +30,8 @@ import asyncio
 import json
 import logging
 import os
+import socket
+import time
 import urllib.error
 import urllib.request
 from typing import Any, Awaitable, Callable
@@ -43,6 +45,19 @@ TickHandler = Callable[[dict[str, Any]], Awaitable[None]]
 ContractHandler = Callable[[dict[str, Any]], Awaitable[None]]
 
 REST_BASE = os.environ.get("DERIV_REST_BASE", "https://api.derivws.com")
+
+# _rest_request is called from connect() (via _fetch_ws_url, run in an
+# executor) on every reconnect. A single slow response used to be fatal:
+# it raised straight out of connect(), which run_forever() treats as a
+# full crash -- main.py then rebuilds a brand new DigitMultinomialBot()
+# from scratch, silently discarding in-memory state that isn't persisted
+# to Supabase (learner weights, digit buffers, martingale step, risk/
+# daily-loss counters). A transient read timeout on the REST hop
+# shouldn't cost the bot its risk state, so we retry a few times with
+# backoff here before letting the error propagate.
+REST_MAX_ATTEMPTS = 4
+REST_RETRY_BACKOFF_S = 2.0
+REST_TIMEOUT_S = 20
 
 
 class DerivApiError(RuntimeError):
@@ -107,14 +122,32 @@ class DerivClient:
                 "Authorization": f"Bearer {self.api_token}",
             },
         )
-        try:
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                return json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace")
-            raise DerivApiError(f"HTTP {exc.code} from {path}: {body}") from exc
-        except urllib.error.URLError as exc:
-            raise DerivApiError(f"Network error calling {path}: {exc.reason}") from exc
+        last_exc: Exception | None = None
+        for attempt in range(1, REST_MAX_ATTEMPTS + 1):
+            try:
+                with urllib.request.urlopen(req, timeout=REST_TIMEOUT_S) as resp:
+                    return json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                body = exc.read().decode("utf-8", errors="replace")
+                # Retry on server-side/rate-limit errors only; a 4xx like
+                # 401/404 will never succeed on retry, so fail fast.
+                if exc.code < 500 and exc.code != 429:
+                    raise DerivApiError(f"HTTP {exc.code} from {path}: {body}") from exc
+                last_exc = DerivApiError(f"HTTP {exc.code} from {path}: {body}")
+            except (urllib.error.URLError, socket.timeout, TimeoutError) as exc:
+                reason = getattr(exc, "reason", exc)
+                last_exc = DerivApiError(f"Network error calling {path}: {reason}")
+
+            if attempt < REST_MAX_ATTEMPTS:
+                delay = REST_RETRY_BACKOFF_S * attempt
+                logger.warning(
+                    "REST call to %s failed (attempt %d/%d): %s -- retrying in %.1fs",
+                    path, attempt, REST_MAX_ATTEMPTS, last_exc, delay,
+                )
+                time.sleep(delay)
+
+        assert last_exc is not None
+        raise last_exc
 
     def _resolve_account_id(self) -> str:
         payload = self._rest_request("/trading/v1/options/accounts")
