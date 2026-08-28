@@ -90,3 +90,16 @@ def test_arma_with_ma_component_fits() -> None:
     result = arma_evaluate(series, ar_order=2, ma_order=1, p_fair=0.3, min_n=150)
     assert result is not None
     assert 0.0 < result.p_hat < 1.0
+
+
+def test_arma_refuses_on_constant_series() -> None:
+    # Regression test: a Digit Differs pick that hasn't occurred even once
+    # in the window produces an all-"-1" indicator series. This must NOT
+    # fit (which would floor its SE at an artificially tiny value and make
+    # a literally unprecedented event look like the ensemble's most
+    # confident vote) -- it must come back unavailable, like runs_test
+    # already does for the same degenerate case.
+    constant_series = [-1.0] * 500
+    assert arma_fit(constant_series, ar_order=3, ma_order=0, min_n=150) is None
+    assert arma_evaluate(constant_series, ar_order=3, ma_order=0, p_fair=0.1, min_n=150) is None
+    assert arma_fit(constant_series, ar_order=2, ma_order=1, min_n=150) is None

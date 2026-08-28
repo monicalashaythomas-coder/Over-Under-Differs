@@ -9,6 +9,11 @@ arma.py docstring for the full rationale): Yule-Walker for pure AR
 q>0. Both are closed-form-ish (one linear solve, not an iterative
 likelihood search), chosen specifically because this needs to be cheap
 enough to refit from scratch every tick, for every lane, on every symbol.
+
+`fit()` refuses (returns None) on a numerically constant series -- see the
+comment at that check for why this matters specifically for Digit Differs,
+where the picked digit can genuinely have zero occurrences in the fitted
+window.
 """
 from __future__ import annotations
 
@@ -109,6 +114,22 @@ def fit(series: list[float], ar_order: int, ma_order: int, min_n: int = 150) -> 
     if ar_order < 1 or n < max(min_n, 5 * (ar_order + ma_order + 1)):
         return None
     x = np.array(series, dtype=float)
+
+    if float(np.var(x)) <= 1e-12:
+        # Degenerate window: the series is numerically constant throughout
+        # -- for Digit Differs specifically, this happens when the picked
+        # (coldest) digit didn't occur even once in the fitted window, so
+        # its +1/-1 indicator series is all "miss." Yule-Walker would still
+        # "fit" this fine (phi=0, resid_var=0 exactly), and forecast()'s
+        # se = max(resid_var**0.5 / 2, 1e-4) floor would then treat a
+        # literally unprecedented event as the TIGHTEST, most confident
+        # vote in the whole ensemble -- backwards, since zero occurrences
+        # deserves more caution, not less. Mark unavailable instead, the
+        # same way runs_test.py already refuses when one outcome never
+        # occurred in the window (its n_pos==0/n_neg==0 guard) -- this is
+        # that same guard, generalized to a real-valued series instead of
+        # counting +1/-1 occurrences directly.
+        return None
 
     if ma_order == 0:
         mean = x.mean()

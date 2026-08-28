@@ -118,6 +118,28 @@ that doesn't throw an exception or fail a type check -- it just quietly
 trades nothing, forever, unless something is actively watching for zero
 trade volume on a clearly-biased stream.
 
+## A second bug, caught from live logs after deployment
+
+Once live, `arma` was showing up on Digit Differs evaluations with an
+absurdly tight standard error (`se=0.0001`) and combined-edge confidence
+readings like `+1006 SE` -- not a real confidence level. Cause: when the
+picked (coldest) digit had zero occurrences anywhere in the current
+window, its +1/-1 indicator series was numerically constant. Yule-Walker
+"fits" a constant series without error (`phi=0`, `resid_var=0` exactly),
+and `forecast()`'s `se = max(resid_var**0.5/2, 1e-4)` floor then turned a
+literally unprecedented event into the single most confident vote in the
+whole ensemble -- backwards, since zero occurrences deserves more caution,
+not less. `runs_test.py` already had the right instinct here (it refuses
+outright when one outcome never occurred in the window, which is why
+`runs=n/a` shows up on exactly the same log lines) -- `arma.fit()` now has
+the equivalent guard: it returns `None` whenever the input series has
+(numerically) zero variance, generalizing that same "can't test something
+that never happened" refusal from a +1/-1 occurrence count to any
+real-valued series. Re-running the exact scenario from the live log after
+the fix: `combined=+0.1000(se=0.0222, +4.5SE)` instead of
+`combined=+0.0999(se=0.0001, +1006.0SE)` -- same underlying edge, honestly
+priced uncertainty instead of an artifact.
+
 ## Independent firing, independent risk state
 
 Over 2, Under 7, and Digit Differs evaluate and fire completely
