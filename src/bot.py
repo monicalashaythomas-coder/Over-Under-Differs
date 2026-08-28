@@ -75,6 +75,7 @@ class DigitMultinomialBot:
             arma_ar_order=t.arma_ar_order,
             arma_ma_order=t.arma_ma_order,
             arma_min_n=t.arma_min_n,
+            recency_half_life_ticks=t.recency_half_life_ticks,
         )
         self.executor = Executor(
             client=self.client, stake=t.stake, currency=t.currency, duration_ticks=t.duration_ticks,

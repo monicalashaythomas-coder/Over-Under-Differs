@@ -106,6 +106,7 @@ class Ensemble:
         arma_ar_order: int = 3,
         arma_ma_order: int = 1,
         arma_min_n: int = 150,
+        recency_half_life_ticks: float | None = None,
     ) -> None:
         self.alpha = alpha
         self.min_edge = min_edge
@@ -116,6 +117,9 @@ class Ensemble:
         self.arma_ar_order = arma_ar_order
         self.arma_ma_order = arma_ma_order
         self.arma_min_n = arma_min_n
+        # See digit_multinomial.py's module docstring -- None reproduces
+        # the original equal-weight behavior exactly.
+        self.recency_half_life_ticks = recency_half_life_ticks
 
     def _evaluate_claim(
         self,
@@ -288,20 +292,20 @@ class Ensemble:
         self, symbol: str, digits_window: list[int], over_group: tuple[int, ...],
         markov: MarkovLayer, model_weights: dict[str, float],
     ) -> ClaimResult:
-        digit_mn = digit_multinomial_estimate(digits_window, self.alpha)
+        digit_mn = digit_multinomial_estimate(digits_window, self.alpha, self.recency_half_life_ticks)
         return self._evaluate_claim(Lane.OVER, symbol, digits_window, over_group, markov, model_weights, digit_mn)
 
     def evaluate_under(
         self, symbol: str, digits_window: list[int], under_group: tuple[int, ...],
         markov: MarkovLayer, model_weights: dict[str, float],
     ) -> ClaimResult:
-        digit_mn = digit_multinomial_estimate(digits_window, self.alpha)
+        digit_mn = digit_multinomial_estimate(digits_window, self.alpha, self.recency_half_life_ticks)
         return self._evaluate_claim(Lane.UNDER, symbol, digits_window, under_group, markov, model_weights, digit_mn)
 
     def evaluate_differs(
         self, symbol: str, digits_window: list[int], markov: MarkovLayer, model_weights: dict[str, float],
     ) -> ClaimResult:
-        digit_mn = digit_multinomial_estimate(digits_window, self.alpha)
+        digit_mn = digit_multinomial_estimate(digits_window, self.alpha, self.recency_half_life_ticks)
         if digit_mn is None or not digit_mn.joint_significant:
             # Thread-A gate: refuse to even nominate a "coldest digit"
             # candidate unless the whole 10-cell distribution has already

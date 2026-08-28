@@ -80,6 +80,16 @@ class TradingConfig:
     buffer_size: int = field(default_factory=lambda: _env_int("BUFFER_SIZE", 1000))
     markov_orders: list[int] = field(default_factory=lambda: [1, 2, 3])
 
+    # Recency weighting for the per-digit multinomial estimate (see
+    # src/stats/digit_multinomial.py's module docstring): each tick's
+    # contribution to a digit's count decays by half every this-many-ticks
+    # further back, so the Digit Differs "coldest digit" pick (and the
+    # Over/Under group estimate) reacts to a real recent run instead of
+    # needing ~100+ ticks to move against a 1000-tick equal-weight
+    # average. 0 (or unset) disables weighting and reproduces the
+    # original equal-weight behavior exactly.
+    recency_half_life_ticks: float = field(default_factory=lambda: _env_float("RECENCY_HALF_LIFE_TICKS", 300.0))
+
     # Statistical gating -- see src/ensemble.py for how these combine.
     # MIN_MODELS_AGREEING default of 6 mirrors the same reasoning as the
     # even/odd bot: 8 possible slots per lane (group_test, arma, markov x3,
