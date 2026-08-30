@@ -59,7 +59,7 @@ class SupabaseConfig:
 
 @dataclass(frozen=True)
 class TradingConfig:
-    symbols: list[str] = field(default_factory=lambda: _env_list("SYMBOLS", "R_10,R_25,R_50,R_75,R_100"))
+    symbols: list[str] = field(default_factory=lambda: _env_list("SYMBOLS", "RDBEAR,R_25,R_75,1HZ100V"))
 
     # Lane group definitions. OVER_BARRIER=2 => low group {0,1,2} (fair 0.3);
     # UNDER_BARRIER=7 => high group {7,8,9} (fair 0.3). Digit Differs has no
